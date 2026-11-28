@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { isValidRepCount } from "./workoutLogic";
 import {
-  MAX_WARMUP_SETS,
+  MAX_INTERMEDIATE_SETS,
   createWarmup,
   generateWarmup,
   getIntermediateSetCount,
@@ -79,7 +79,7 @@ export default function WarmupSets({ item, onChange, styles }) {
                 type="number"
                 inputMode="numeric"
                 min="1"
-                max={MAX_WARMUP_SETS - 2}
+                max={MAX_INTERMEDIATE_SETS}
                 step="1"
                 value={count}
                 onChange={(event) => updateSettings("intermediateSets", event.target.value)}

@@ -28,7 +28,7 @@ import { auth, db, firebaseConfigured, googleProvider } from "./firebase";
 import { preserveInputPosition, preserveScrollPosition } from "./scrollPosition";
 import WorkoutHistory from "./WorkoutHistory";
 import WarmupSets, { WarmupSummary } from "./WarmupSets";
-import { getWarmupError, normalizeWarmup } from "./warmupLogic";
+import { getWarmupError, normalizeWarmup, removePotentiationSets } from "./warmupLogic";
 import {
   MIN_REPS,
   MAX_LOGGED_SETS,
@@ -396,6 +396,7 @@ export default function App() {
   const [draftExercises, setDraftExercises] = useState(() =>
     (initialDraft?.exercises || []).map((item) => ({
       ...item,
+      warmup: removePotentiationSets(item.warmup),
       setReps: Array.isArray(item.setReps) ? item.setReps : getSetReps(item),
       useForProgression:
         typeof item.useForProgression === "boolean"

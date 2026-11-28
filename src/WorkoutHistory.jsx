@@ -1,8 +1,7 @@
 import React, { memo, useMemo, useRef, useState } from "react";
 import { ArrowUp, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, Trash2, Upload, X } from "lucide-react";
 import { filterHistory, getHistoryMonths, getHistoryPage } from "./historyLogic";
-import { formatExerciseSummary, getRepRange, isProgressionEligible } from "./workoutLogic";
-import { WarmupSummary } from "./WarmupSets";
+import { formatExerciseSummary, isProgressionEligible } from "./workoutLogic";
 
 function WorkoutHistory({ sessions, onDelete, onExport, onImport, formatDate, styles }) {
   const [visible, setVisible] = useState(true);
@@ -181,8 +180,6 @@ function WorkoutHistory({ sessions, onDelete, onExport, onImport, formatDate, st
                                   <div key={item.id} style={historyStyles.exercise}>
                                     <strong>{item.exercise}</strong>
                                     <div>{formatExerciseSummary(item)}</div>
-                                    <WarmupSummary warmup={item.warmup} styles={styles} />
-                                    {item.repRange && <div style={styles.rangeSummary}>Progression range: {getRepRange(item.repRange).id} reps</div>}
                                     {!usedForProgression && <div style={styles.progressionExcluded}>Not used for future recommendations</div>}
                                     {session.workoutMode === "deload" && usedForProgression && <div style={styles.progressionIncluded}>Used for future recommendations</div>}
                                   </div>

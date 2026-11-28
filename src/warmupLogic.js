@@ -1,6 +1,8 @@
 import { isValidRepCount } from "./workoutLogic.js";
 
+// Older saved plans may still include a twentieth, potentiation row.
 export const MAX_WARMUP_SETS = 20;
+export const MAX_INTERMEDIATE_SETS = 18;
 export const WARMUP_WEIGHT_INCREMENT = 5;
 
 export function isValidWarmupWeight(value) {
@@ -13,7 +15,7 @@ export function getIntermediateSetCount(workingWeight) {
   if (!isValidWarmupWeight(workingWeight) || Number(workingWeight) <= 50) return 1;
   if (Number(workingWeight) <= 200) return 2;
   // Above 400 lb, add an intermediate set for each further 200 lb band.
-  return Math.min(MAX_WARMUP_SETS - 2, Math.ceil(Number(workingWeight) / 200) + 1);
+  return Math.min(MAX_INTERMEDIATE_SETS, Math.ceil(Number(workingWeight) / 200) + 1);
 }
 
 export function createWarmup() {
@@ -28,8 +30,8 @@ export function createWarmup() {
 export function getWarmupPlanError(workingWeight, settings) {
   if (!isValidWarmupWeight(workingWeight)) return "Enter a working weight of 0 lb or more.";
   const count = settings.intermediateSets ?? getIntermediateSetCount(workingWeight);
-  if (!isValidRepCount(count) || Number(count) < 1 || Number(count) > MAX_WARMUP_SETS - 2) {
-    return `Enter 1 to ${MAX_WARMUP_SETS - 2} intermediate sets.`;
+  if (!isValidRepCount(count) || Number(count) < 1 || Number(count) > MAX_INTERMEDIATE_SETS) {
+    return `Enter 1 to ${MAX_INTERMEDIATE_SETS} intermediate sets.`;
   }
   return "";
 }
@@ -67,8 +69,14 @@ export function buildWarmupSets(workingWeight, settings) {
     });
   }
 
-  sets.push({ id: "potentiation", kind: "potentiation", weight, reps: 2, completed: false });
   return sets;
+}
+
+export function removePotentiationSets(warmup) {
+  if (!Array.isArray(warmup?.sets)) return warmup;
+  const sets = warmup.sets.filter((set) => set?.kind !== "potentiation" && set?.id !== "potentiation");
+  // Only current drafts are upgraded; saved history and the other actuals remain intact.
+  return sets.length === warmup.sets.length ? warmup : { ...warmup, sets };
 }
 
 export function generateWarmup(workingWeight, settings = createWarmup()) {
@@ -82,7 +90,7 @@ export function generateWarmup(workingWeight, settings = createWarmup()) {
 }
 
 export function setWarmupEnabled(warmup, enabled, workingWeight) {
-  const next = { ...(warmup || createWarmup()), enabled };
+  const next = { ...(removePotentiationSets(warmup) || createWarmup()), enabled };
   // Toggling an existing plan must preserve actuals, including unfinished edits.
   if (!enabled || (Array.isArray(next.sets) && next.sets.length) || getWarmupPlanError(workingWeight, next)) return next;
   return generateWarmup(workingWeight, next);

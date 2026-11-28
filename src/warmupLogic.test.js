@@ -3,6 +3,7 @@ import test from "node:test";
 import { buildDeloadRecommendation, buildRecommendation, normalizeExerciseSets } from "./workoutLogic.js";
 import {
   MAX_WARMUP_SETS,
+  MAX_INTERMEDIATE_SETS,
   WARMUP_WEIGHT_INCREMENT,
   buildWarmupSets,
   createWarmup,
@@ -13,6 +14,7 @@ import {
   getWarmupSetError,
   getWarmupSetLabel,
   normalizeWarmup,
+  removePotentiationSets,
   setWarmupEnabled,
   updateWarmupSet
 } from "./warmupLogic.js";
@@ -54,26 +56,28 @@ test("automatic intermediate counts have unambiguous pound boundaries", () => {
   ]) assert.equal(getIntermediateSetCount(weight), expected, `working weight ${weight}`);
 });
 
-test("light weights get easy, midpoint and potentiation sets", () => {
+test("light weights get only easy and midpoint sets", () => {
   assert.deepEqual(buildWarmupSets(50, settings()), [
     { id: "easy", kind: "easy", weight: 20, reps: 10, completed: false },
-    { id: "intermediate-1", kind: "intermediate", weight: 35, reps: 6, completed: false },
-    { id: "potentiation", kind: "potentiation", weight: 50, reps: 2, completed: false }
+    { id: "intermediate-1", kind: "intermediate", weight: 35, reps: 6, completed: false }
   ]);
 });
 
 test("multiple intermediate sets start halfway and approach the working weight", () => {
   const two = buildWarmupSets(100, settings());
-  assert.deepEqual(two.map((set) => set.weight), [35, 65, 80, 100]);
-  assert.deepEqual(two.map((set) => set.reps), [10, 6, 6, 2]);
+  assert.deepEqual(two.map((set) => set.weight), [35, 65, 80]);
+  assert.deepEqual(two.map((set) => set.reps), [10, 6, 6]);
   const three = buildWarmupSets(300, settings());
-  assert.deepEqual(three.map((set) => set.weight), [105, 200, 235, 265, 300]);
-  assert.deepEqual(three.map((set) => set.reps), [10, 6, 6, 6, 2]);
+  assert.deepEqual(three.map((set) => set.weight), [105, 200, 235, 265]);
+  assert.deepEqual(three.map((set) => set.reps), [10, 6, 6, 6]);
 });
 
-test("the final set is exactly the working weight, not a rounded heavier load", () => {
-  assert.equal(buildWarmupSets(133, settings()).at(-1).weight, 133);
-  assert.equal(buildWarmupSets(133, settings()).at(-1).reps, 2);
+test("plans end with an intermediate set instead of a working-weight potentiation set", () => {
+  const generated = buildWarmupSets(133, settings());
+  assert.equal(generated.at(-1).weight, 110);
+  assert.equal(generated.at(-1).reps, 6);
+  assert.equal(generated.at(-1).kind, "intermediate");
+  assert.ok(generated.every((set) => set.kind !== "potentiation" && set.id !== "potentiation"));
 });
 
 test("legacy easy-weight and final-percentage settings cannot change newly generated targets", () => {
@@ -88,22 +92,22 @@ test("legacy easy-weight and final-percentage settings cannot change newly gener
 
 test("fixed 5 lb steps round the easy set up and intermediate sets down", () => {
   const generated = buildWarmupSets(120, settings());
-  assert.deepEqual(generated.map((set) => set.weight), [45, 80, 100, 120]);
-  assert.deepEqual(buildWarmupSets(10, settings()).map((set) => set.weight), [5, 5, 10]);
+  assert.deepEqual(generated.map((set) => set.weight), [45, 80, 100]);
+  assert.deepEqual(buildWarmupSets(10, settings()).map((set) => set.weight), [5, 5]);
 });
 
 test("bodyweight and very light exercises do not acquire negative or heavier warm-up loads", () => {
-  assert.deepEqual(buildWarmupSets(0, settings()).map((set) => set.weight), [0, 0, 0]);
-  assert.deepEqual(buildWarmupSets(0.5, settings()).map((set) => set.weight), [0.5, 0.5, 0.5]);
-  assert.deepEqual(buildWarmupSets(2.5, settings()).map((set) => set.weight), [2.5, 2.5, 2.5]);
+  assert.deepEqual(buildWarmupSets(0, settings()).map((set) => set.weight), [0, 0]);
+  assert.deepEqual(buildWarmupSets(0.5, settings()).map((set) => set.weight), [0.5, 0.5]);
+  assert.deepEqual(buildWarmupSets(2.5, settings()).map((set) => set.weight), [2.5, 2.5]);
 });
 
 test("the intermediate count can be edited while automatic counts follow working weight", () => {
   const automatic = settings();
-  assert.equal(buildWarmupSets(50, automatic).length, 3);
-  assert.equal(buildWarmupSets(400, automatic).length, 5);
-  assert.equal(buildWarmupSets(100, settings({ intermediateSets: "4" })).length, 6);
-  assert.equal(buildWarmupSets(400, settings({ intermediateSets: "1" })).length, 3);
+  assert.equal(buildWarmupSets(50, automatic).length, 2);
+  assert.equal(buildWarmupSets(400, automatic).length, 4);
+  assert.equal(buildWarmupSets(100, settings({ intermediateSets: "4" })).length, 5);
+  assert.equal(buildWarmupSets(400, settings({ intermediateSets: "1" })).length, 2);
   assert.deepEqual(buildWarmupSets("100", settings({ weightIncrement: "5" })), buildWarmupSets(100, settings()));
 });
 
@@ -118,28 +122,28 @@ test("legacy increments are ignored, including invalid values from unfinished dr
   for (const weightIncrement of [2.5, 10, 20, "2.5", "", 0, -5, 0.001, "bad", Infinity, true, null, undefined]) {
     const legacy = settings({ weightIncrement });
     assert.equal(getWarmupPlanError(120, legacy), "");
-    assert.deepEqual(buildWarmupSets(120, legacy).map((set) => set.weight), [45, 80, 100, 120]);
+    assert.deepEqual(buildWarmupSets(120, legacy).map((set) => set.weight), [45, 80, 100]);
   }
 });
 
 test("invalid and fractional intermediate counts are rejected", () => {
-  for (const intermediateSets of ["", 0, -1, 1.5, Infinity, true, MAX_WARMUP_SETS - 1]) {
+  for (const intermediateSets of ["", 0, -1, 1.5, Infinity, true, MAX_INTERMEDIATE_SETS + 1]) {
     assert.throws(() => buildWarmupSets(100, settings({ intermediateSets })));
   }
 });
 
 test("warm-up generation is bounded and does not mutate its settings", () => {
   const config = Object.freeze(settings());
-  assert.equal(buildWarmupSets(1000000, config).length, MAX_WARMUP_SETS);
+  assert.equal(buildWarmupSets(1000000, config).length, MAX_INTERMEDIATE_SETS + 1);
   assert.deepEqual(config, settings());
-  assert.equal(new Set(buildWarmupSets(1000000, config).map((set) => set.id)).size, MAX_WARMUP_SETS);
+  assert.equal(new Set(buildWarmupSets(1000000, config).map((set) => set.id)).size, MAX_INTERMEDIATE_SETS + 1);
 });
 
 test("generated weights stay in order between the rounded 35 percent target and working weight", () => {
   for (const workingWeight of [0, 0.5, 1, 49.5, 50, 51, 200, 201, 400, 401, 650, 1000]) {
     for (const legacyIncrement of [0.01, 0.1, 0.5, 2.5, 5, 20, 1000]) {
       const generated = buildWarmupSets(workingWeight, settings({ weightIncrement: legacyIncrement }));
-      assert.equal(generated.length, getIntermediateSetCount(workingWeight) + 2);
+      assert.equal(generated.length, getIntermediateSetCount(workingWeight) + 1);
       assert.ok(generated[0].weight >= workingWeight * 0.35 - 1e-9);
       assert.ok(generated[0].weight < workingWeight * 0.35 + 5 + 1e-9);
       if (generated[0].weight < workingWeight) {
@@ -151,7 +155,8 @@ test("generated weights stay in order between the rounded 35 percent target and 
         assert.ok(Number.isFinite(generated[index].weight));
       }
       assert.ok(generated.every((set) => set.weight <= workingWeight));
-      assert.equal(generated.at(-1).weight, workingWeight);
+      assert.equal(generated.at(-1).kind, "intermediate");
+      assert.ok(generated.every((set) => set.kind !== "potentiation"));
     }
   }
 });
@@ -163,8 +168,8 @@ test("checking warm-ups creates a complete valid plan in a single update", () =>
   assert.equal(generated.enabled, true);
   assert.equal(generated.weightIncrement, 5);
   assert.equal(generated.generatedForWeight, 135);
-  assert.deepEqual(generated.sets.map((set) => set.weight), [50, 90, 110, 135]);
-  assert.deepEqual(generated.sets.map((set) => set.reps), [10, 6, 6, 2]);
+  assert.deepEqual(generated.sets.map((set) => set.weight), [50, 90, 110]);
+  assert.deepEqual(generated.sets.map((set) => set.reps), [10, 6, 6]);
   assert.ok(generated.sets.every((set) => !set.completed));
   assert.equal(getWarmupError(generated), "");
   assert.deepEqual(normalizeWarmup(generated), generated);
@@ -183,7 +188,7 @@ test("automatic generation respects a saved intermediate count but ignores its o
   const generated = setWarmupEnabled(previous, true, 120);
   assert.equal(generated.weightIncrement, 5);
   assert.equal(generated.intermediateSets, "3");
-  assert.equal(generated.sets.length, 5);
+  assert.equal(generated.sets.length, 4);
   assert.equal(generated.sets[0].weight, 45);
   assert.equal(previous.weightIncrement, 2.5);
   assert.deepEqual(previous.sets, []);
@@ -226,7 +231,7 @@ test("an invalid working weight or count prevents auto-generation without throwi
   assert.deepEqual(next.sets, []);
   assert.ok(getWarmupPlanError(100, next));
   const corrected = { ...next, intermediateSets: 2 };
-  assert.equal(setWarmupEnabled(corrected, true, 100).sets.length, 4);
+  assert.equal(setWarmupEnabled(corrected, true, 100).sets.length, 3);
 });
 
 test("new and regenerated plans always use 5 lb without migrating old logged loads", () => {
@@ -268,10 +273,10 @@ test("warm-up actuals can differ from targets, including zero reps, without bein
   draft = updateWarmupSet(draft, "easy", "reps", "8");
   draft = updateWarmupSet(draft, "intermediate-1", "reps", "0");
   draft = updateWarmupSet(draft, "intermediate-2", "weight", "77.5");
-  draft = updateWarmupSet(draft, "potentiation", "reps", "3");
+  draft = updateWarmupSet(draft, "intermediate-2", "reps", "3");
   const saved = normalizeWarmup(draft);
-  assert.deepEqual(saved.sets.map((set) => set.reps), [8, 0, 6, 3]);
-  assert.deepEqual(saved.sets.map((set) => set.weight), [20.75, 65, 77.5, 100]);
+  assert.deepEqual(saved.sets.map((set) => set.reps), [8, 0, 3]);
+  assert.deepEqual(saved.sets.map((set) => set.weight), [20.75, 65, 77.5]);
   assert.equal(saved.sets.every((set) => !set.completed), true);
 });
 
@@ -297,8 +302,8 @@ test("checking off a warm-up is independent and editing clears only that set's c
   assert.equal(edited.sets[0].completed, false);
   assert.equal(edited.sets[1].completed, true);
   const saved = normalizeWarmup(edited);
-  assert.deepEqual(saved.sets.map((set) => set.completed), [false, true, false, false]);
-  assert.deepEqual(secondChecked.sets.map((set) => set.weight), [35, 65, 80, 100]);
+  assert.deepEqual(saved.sets.map((set) => set.completed), [false, true, false]);
+  assert.deepEqual(secondChecked.sets.map((set) => set.weight), [35, 65, 80]);
 });
 
 test("disabling warm-ups excludes them from saved history without changing the draft rows", () => {
@@ -343,11 +348,11 @@ test("changed working weight or settings do not rewrite an existing plan", () =>
   const existing = updateWarmupSet(plan(), "easy", "completed", true);
   const item = { weight: 100, warmup: existing };
   const changed = { ...item, weight: 135, warmup: { ...existing, weightIncrement: 10 } };
-  assert.deepEqual(changed.warmup.sets.map((set) => set.weight), [35, 65, 80, 100]);
+  assert.deepEqual(changed.warmup.sets.map((set) => set.weight), [35, 65, 80]);
   assert.equal(changed.warmup.sets[0].completed, true);
   assert.equal(changed.warmup.generatedForWeight, 100);
   const regenerated = buildWarmupSets(changed.weight, changed.warmup);
-  assert.deepEqual(regenerated.map((set) => set.weight), [50, 90, 110, 135]);
+  assert.deepEqual(regenerated.map((set) => set.weight), [50, 90, 110]);
   assert.ok(regenerated.every((set) => !set.completed));
   assert.deepEqual(item.warmup.sets, existing.sets);
 });
@@ -355,18 +360,79 @@ test("changed working weight or settings do not rewrite an existing plan", () =>
 test("legacy logged warm-ups retain their original starting and 110 percent final weights", () => {
   const legacy = plan(100, { easyWeight: 20, potentiationPercent: 110 });
   legacy.sets[0] = { ...legacy.sets[0], weight: 20, completed: true };
-  legacy.sets[legacy.sets.length - 1] = { ...legacy.sets.at(-1), weight: 110, completed: true };
+  legacy.sets.push({ id: "potentiation", kind: "potentiation", weight: 110, reps: 2, completed: true });
   const restored = JSON.parse(JSON.stringify(legacy));
   assert.equal(getWarmupError(restored), "");
   assert.deepEqual(normalizeWarmup(restored), legacy);
   const regenerated = buildWarmupSets(100, restored);
   assert.equal(regenerated[0].weight, 35);
-  assert.equal(regenerated.at(-1).weight, 100);
+  assert.equal(regenerated.at(-1).weight, 80);
+  assert.ok(regenerated.every((set) => set.kind !== "potentiation"));
   assert.equal(restored.sets[0].weight, 20);
   assert.equal(restored.sets.at(-1).weight, 110);
   assert.equal(restored.sets.at(-1).completed, true);
 });
 
-test("warm-up labels distinguish easy, intermediate and potentiation sets", () => {
-  assert.deepEqual(plan().sets.map(getWarmupSetLabel), ["Easy warm-up", "Intermediate 1", "Intermediate 2", "Potentiation"]);
+test("generated warm-up labels include only easy and intermediate sets", () => {
+  assert.deepEqual(plan().sets.map(getWarmupSetLabel), ["Easy warm-up", "Intermediate 1", "Intermediate 2"]);
+});
+
+test("restored drafts drop potentiation while preserving every other actual and checkmark", () => {
+  const original = updateWarmupSet(plan(), "easy", "completed", true);
+  original.sets[0].weight = "32.5";
+  original.sets[1].reps = "0";
+  const remainingSets = [...original.sets];
+  original.sets.push({ id: "potentiation", kind: "potentiation", weight: "100", reps: "3", completed: true });
+  const backup = structuredClone(original);
+  const draft = removePotentiationSets(original);
+  assert.deepEqual(draft.sets, remainingSets);
+  assert.equal(draft.sets[0], original.sets[0]);
+  assert.equal(draft.enabled, original.enabled);
+  assert.equal(draft.generatedForWeight, original.generatedForWeight);
+  assert.deepEqual(original, backup);
+  assert.deepEqual(removePotentiationSets(draft), draft);
+  assert.equal(getWarmupError(draft), "");
+});
+
+test("removing a blank legacy potentiation row cannot block saving other completed warm-ups", () => {
+  const old = plan();
+  old.sets.push({ id: "potentiation", kind: "potentiation", weight: "", reps: "", completed: false });
+  assert.ok(getWarmupError(old));
+  const cleaned = removePotentiationSets(old);
+  assert.equal(getWarmupError(cleaned), "");
+  const unfinished = updateWarmupSet(old, "easy", "reps", "");
+  assert.ok(getWarmupError(removePotentiationSets(unfinished)));
+});
+
+test("disabled legacy warm-ups cannot restore potentiation when re-enabled", () => {
+  const old = updateWarmupSet(plan(), "easy", "completed", true);
+  old.sets.push({ id: "potentiation", kind: "potentiation", weight: 110, reps: 2, completed: false });
+  const disabled = setWarmupEnabled(old, false, 100);
+  assert.equal(disabled.enabled, false);
+  assert.equal(disabled.sets.length, 3);
+  const enabled = setWarmupEnabled(disabled, true, 200);
+  assert.deepEqual(enabled, { ...disabled, enabled: true });
+  assert.equal(enabled.generatedForWeight, 100);
+  assert.equal(enabled.sets[0].completed, true);
+  assert.equal(old.sets.length, 4);
+});
+
+test("draft cleanup recognizes legacy potentiation by kind or id and leaves other data alone", () => {
+  const old = plan();
+  old.sets.push({ id: "legacy-final", kind: "potentiation" }, { id: "potentiation" });
+  assert.deepEqual(removePotentiationSets(old), plan());
+  for (const value of [undefined, null, {}, createWarmup(), plan()]) {
+    assert.equal(removePotentiationSets(value), value);
+  }
+});
+
+test("older maximum-size saved plans remain valid while new drafts lose only their final row", () => {
+  const legacy = plan(1000000);
+  legacy.sets.push({ id: "potentiation", kind: "potentiation", weight: 1000000, reps: 2, completed: true });
+  assert.equal(legacy.sets.length, MAX_WARMUP_SETS);
+  assert.deepEqual(normalizeWarmup(legacy), legacy);
+  const cleaned = removePotentiationSets(legacy);
+  assert.equal(cleaned.sets.length, MAX_INTERMEDIATE_SETS + 1);
+  assert.equal(getWarmupError(cleaned), "");
+  assert.equal(legacy.sets.length, MAX_WARMUP_SETS);
 });
