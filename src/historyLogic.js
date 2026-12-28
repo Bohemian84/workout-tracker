@@ -1,5 +1,10 @@
 export const HISTORY_PAGE_SIZE = 5;
 
+export function getLocalDateValue(date = new Date()) {
+  const offsetMs = date.getTimezoneOffset() * 60 * 1000;
+  return new Date(date.getTime() - offsetMs).toISOString().slice(0, 10);
+}
+
 export function getHistoryMonths(sessions) {
   return [...new Set(sessions.map((session) => session.date?.slice(0, 7))
     .filter((month) => /^\d{4}-(0[1-9]|1[0-2])$/.test(month)))].sort().reverse();

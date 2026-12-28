@@ -27,6 +27,9 @@ import { doc, onSnapshot, serverTimestamp, setDoc } from "firebase/firestore";
 import { auth, db, firebaseConfigured, googleProvider } from "./firebase";
 import { preserveInputPosition, preserveScrollPosition } from "./scrollPosition";
 import WorkoutHistory from "./WorkoutHistory";
+import { getLocalDateValue } from "./historyLogic";
+import { CardioFields, WeeklyCardio } from "./Cardio";
+import { getCardioError, isCardio, latestCardioByActivity, newCardio, normalizeCardio } from "./cardioLogic";
 import WarmupSets, { WarmupSummary } from "./WarmupSets";
 import { getWarmupError, normalizeWarmup, removePotentiationSets } from "./warmupLogic";
 import {
@@ -42,6 +45,7 @@ import {
   isValidRepCount,
   isValidSetCount,
   isProgressionEligible,
+  lastStrengthWorkout,
   matchesSuggestion,
   normalizeExerciseSets,
   normalizeRepRanges,
@@ -76,11 +80,6 @@ function parseLocalDate(dateString) {
 
   const [, year, month, day] = match;
   return new Date(Number(year), Number(month) - 1, Number(day));
-}
-
-function getLocalDateValue(date = new Date()) {
-  const offsetMs = date.getTimezoneOffset() * 60 * 1000;
-  return new Date(date.getTime() - offsetMs).toISOString().slice(0, 10);
 }
 
 function formatDate(dateString) {
@@ -182,6 +181,11 @@ function RepRangeSelect({ exerciseName, value, onChange, disabled, style }) {
   );
 }
 
+function getDraftError(item) {
+  if (isCardio(item)) return getCardioError(item);
+  return getExerciseSetError(item) || getWarmupError(item.warmup);
+}
+
 function SortableDraftExercise({
   item,
   repRange,
@@ -201,8 +205,9 @@ function SortableDraftExercise({
     transition,
     isDragging
   } = useSortable({ id: item.id });
-  const setReps = getSetReps(item);
-  const setError = getExerciseSetError(item) || getWarmupError(item.warmup);
+  const cardio = isCardio(item);
+  const setReps = cardio ? [] : getSetReps(item);
+  const setError = getDraftError(item);
 
   return (
     <div
@@ -259,92 +264,98 @@ function SortableDraftExercise({
           <div style={styles.completedExerciseSummary}>
             {formatExerciseSummary(item)}
           </div>
-          <WarmupSummary warmup={item.warmup} styles={styles} />
+          {!cardio && <WarmupSummary warmup={item.warmup} styles={styles} />}
         </div>
       ) : (
         <div style={styles.draftDetails}>
-          <label style={styles.label} htmlFor={`exercise-${item.id}`}>Exercise</label>
-          <input
-            id={`exercise-${item.id}`}
-            style={styles.input}
-            value={item.exercise}
-            onChange={(e) => onUpdate(item.id, "exercise", e.target.value)}
-          />
-
-          {item.suggested && (
-            <div style={styles.suggestionReference}>
-              {item.suggested.mode === "deload" ? "Deload target" : "Suggested"}: {formatExerciseSummary(item.suggested)}
-            </div>
-          )}
-
-          <WarmupSets
-            item={item}
-            onChange={(warmup) => onUpdate(item.id, "warmup", warmup)}
-            styles={styles}
-          />
-          {item.warmup?.enabled && <h4 style={styles.flushHeading}>Working Sets</h4>}
-          <div style={styles.compactGrid}>
-            <div>
-              <label style={styles.label} htmlFor={`sets-${item.id}`}>Actual Sets</label>
+          {cardio ? (
+            <CardioFields item={item} onChange={(changes) => onUpdate(item.id, changes)} styles={styles} />
+          ) : (
+            <>
+              <label style={styles.label} htmlFor={`exercise-${item.id}`}>Exercise</label>
               <input
-                id={`sets-${item.id}`}
-                style={isValidSetCount(item.sets) ? styles.input : { ...styles.input, ...styles.invalidInput }}
-                type="number"
-                inputMode="numeric"
-                min="1"
-                max={MAX_LOGGED_SETS}
-                step="1"
-                aria-invalid={!isValidSetCount(item.sets)}
-                aria-describedby={setError ? `set-error-${item.id}` : undefined}
-                value={item.sets}
-                onChange={(e) => onUpdate(item.id, "sets", e.target.value)}
-              />
-            </div>
-            <div>
-              <label style={styles.label} htmlFor={`weight-${item.id}`}>Actual Weight</label>
-              <input
-                id={`weight-${item.id}`}
+                id={`exercise-${item.id}`}
                 style={styles.input}
-                type="number"
-                inputMode="decimal"
-                step="0.5"
-                min="0"
-                value={item.weight}
-                onChange={(e) => onUpdate(item.id, "weight", e.target.value)}
+                value={item.exercise}
+                onChange={(e) => onUpdate(item.id, { exercise: e.target.value })}
               />
-            </div>
-          </div>
-          <div role="group" aria-label={`${item.exercise} actual reps`} style={styles.setRepGrid}>
-            {setReps.map((repCount, index) => (
-              <div key={index}>
-                <label style={styles.label} htmlFor={`set-${item.id}-${index}`}>
-                  Set {index + 1} Reps
-                </label>
-                <input
-                  id={`set-${item.id}-${index}`}
-                  style={isValidRepCount(repCount) ? styles.input : { ...styles.input, ...styles.invalidInput }}
-                  type="number"
-                  inputMode="numeric"
-                  min="0"
-                  step="1"
-                  aria-invalid={!isValidRepCount(repCount)}
-                  aria-describedby={setError ? `set-error-${item.id}` : undefined}
-                  value={repCount ?? ""}
-                  onChange={(event) => {
-                    const next = [...setReps, ...(item.setReps || []).slice(setReps.length)];
-                    next[index] = event.target.value;
-                    onUpdate(item.id, "setReps", next);
-                  }}
-                />
+
+              {item.suggested && (
+                <div style={styles.suggestionReference}>
+                  {item.suggested.mode === "deload" ? "Deload target" : "Suggested"}: {formatExerciseSummary(item.suggested)}
+                </div>
+              )}
+
+              <WarmupSets
+                item={item}
+                onChange={(warmup) => onUpdate(item.id, { warmup })}
+                styles={styles}
+              />
+              {item.warmup?.enabled && <h4 style={styles.flushHeading}>Working Sets</h4>}
+              <div style={styles.compactGrid}>
+                <div>
+                  <label style={styles.label} htmlFor={`sets-${item.id}`}>Actual Sets</label>
+                  <input
+                    id={`sets-${item.id}`}
+                    style={isValidSetCount(item.sets) ? styles.input : { ...styles.input, ...styles.invalidInput }}
+                    type="number"
+                    inputMode="numeric"
+                    min="1"
+                    max={MAX_LOGGED_SETS}
+                    step="1"
+                    aria-invalid={!isValidSetCount(item.sets)}
+                    aria-describedby={setError ? `set-error-${item.id}` : undefined}
+                    value={item.sets}
+                    onChange={(e) => onUpdate(item.id, { sets: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label style={styles.label} htmlFor={`weight-${item.id}`}>Actual Weight</label>
+                  <input
+                    id={`weight-${item.id}`}
+                    style={styles.input}
+                    type="number"
+                    inputMode="decimal"
+                    step="0.5"
+                    min="0"
+                    value={item.weight}
+                    onChange={(e) => onUpdate(item.id, { weight: e.target.value })}
+                  />
+                </div>
               </div>
-            ))}
-          </div>
+              <div role="group" aria-label={`${item.exercise} actual reps`} style={styles.setRepGrid}>
+                {setReps.map((repCount, index) => (
+                  <div key={index}>
+                    <label style={styles.label} htmlFor={`set-${item.id}-${index}`}>
+                      Set {index + 1} Reps
+                    </label>
+                    <input
+                      id={`set-${item.id}-${index}`}
+                      style={isValidRepCount(repCount) ? styles.input : { ...styles.input, ...styles.invalidInput }}
+                      type="number"
+                      inputMode="numeric"
+                      min="0"
+                      step="1"
+                      aria-invalid={!isValidRepCount(repCount)}
+                      aria-describedby={setError ? `set-error-${item.id}` : undefined}
+                      value={repCount ?? ""}
+                      onChange={(event) => {
+                        const next = [...setReps, ...(item.setReps || []).slice(setReps.length)];
+                        next[index] = event.target.value;
+                        onUpdate(item.id, { setReps: next });
+                      }}
+                    />
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
           <div
             id={`set-error-${item.id}`}
             style={{ ...styles.setFeedback, color: setError ? "#b91c1c" : "inherit" }}
             aria-live="polite"
           >
-            {setError || `Will save: ${formatExerciseSummary({ ...item, setReps })}`}
+            {setError || `Will save: ${formatExerciseSummary(item)}`}
           </div>
           <div style={styles.buttonRow}>
             <button
@@ -358,23 +369,27 @@ function SortableDraftExercise({
           </div>
         </div>
       )}
-      <RepRangeSelect
-        exerciseName={item.exercise.trim()}
-        value={repRange}
-        onChange={onRepRangeChange}
-        disabled={repRangeDisabled}
-      />
-      <label style={styles.progressionControl}>
-        <input
-          type="checkbox"
-          style={styles.progressionCheckbox}
-          checked={item.useForProgression !== false}
-          onChange={(event) =>
-            onUpdate(item.id, "useForProgression", event.target.checked)
-          }
-        />
-        <span>Use this exercise for future recommendations</span>
-      </label>
+      {!cardio && (
+        <>
+          <RepRangeSelect
+            exerciseName={item.exercise.trim()}
+            value={repRange}
+            onChange={onRepRangeChange}
+            disabled={repRangeDisabled}
+          />
+          <label style={styles.progressionControl}>
+            <input
+              type="checkbox"
+              style={styles.progressionCheckbox}
+              checked={item.useForProgression !== false}
+              onChange={(event) =>
+                onUpdate(item.id, { useForProgression: event.target.checked })
+              }
+            />
+            <span>Use this exercise for future recommendations</span>
+          </label>
+        </>
+      )}
     </div>
   );
 }
@@ -383,10 +398,12 @@ export default function App() {
   const [initialDraft] = useState(loadDraftSession);
   const initialSessionMode = initialDraft?.workoutMode === "deload" ? "deload" : "normal";
   const [sessions, setSessions] = useState(loadLocalSessions);
-  const [sessionName, setSessionName] = useState(initialDraft?.sessionName || "Gym Session");
+  const [sessionName, setSessionName] = useState(initialDraft?.sessionName ?? null);
   const [sessionDate, setSessionDate] = useState(initialDraft?.date || getLocalDateValue());
   const [sessionMode, setSessionMode] = useState(initialSessionMode);
 
+  const [exerciseType, setExerciseType] = useState("strength");
+  const [cardio, setCardio] = useState(() => newCardio());
   const [exercise, setExercise] = useState("Bench Press");
   const [customExercise, setCustomExercise] = useState("");
   const [sets, setSets] = useState("3");
@@ -394,7 +411,7 @@ export default function App() {
   const [weight, setWeight] = useState("135");
 
   const [draftExercises, setDraftExercises] = useState(() =>
-    (initialDraft?.exercises || []).map((item) => ({
+    (initialDraft?.exercises || []).map((item) => isCardio(item) ? item : ({
       ...item,
       warmup: removePotentiationSets(item.warmup),
       setReps: Array.isArray(item.setReps) ? item.setReps : getSetReps(item),
@@ -416,7 +433,9 @@ export default function App() {
   const lastCloudDataJson = useRef("");
   const repRangeDisabled = !authReady || Boolean(user && !cloudReady);
   const formExerciseName = exercise === "Custom Exercise" ? customExercise.trim() : exercise;
-  const newExerciseSetError = getExerciseSetError({ sets, reps });
+  const addingCardio = exerciseType === "cardio";
+  const formError = addingCardio ? getCardioError(cardio) : getExerciseSetError({ sets, reps });
+  const showFormError = formError && (!addingCardio || cardio.minutes !== "");
   const recommendationsSectionRef = useRef(null);
   const dragSensors = useSensors(
     useSensor(MouseSensor, {
@@ -623,6 +642,8 @@ export default function App() {
     });
   }, [sessions]);
 
+  const latestCardio = useMemo(() => latestCardioByActivity(sortedSessions), [sortedSessions]);
+
   const latestByExercise = useMemo(() => {
     const map = {};
 
@@ -680,7 +701,7 @@ export default function App() {
   }, [hiddenRecommendations, latestByExercise]);
 
   const draftExerciseNames = useMemo(
-    () => new Set(draftExercises.map((item) => item.exercise)),
+    () => new Set(draftExercises.filter((item) => !isCardio(item)).map((item) => item.exercise)),
     [draftExercises]
   );
 
@@ -693,9 +714,10 @@ export default function App() {
     () => draftExercises.filter((item) => item.completed).length,
     [draftExercises]
   );
-  const hasInvalidExerciseSets = draftExercises.some((item) =>
-    getExerciseSetError(item) || getWarmupError(item.warmup)
-  );
+  const cannotSaveSession = draftExercises.length === 0 || draftExercises.some(getDraftError);
+  const cardioOnly = draftExercises.length > 0 && draftExercises.every(isCardio);
+  const defaultSessionName = sessionMode === "deload" ? "Deload Session"
+    : cardioOnly ? "Cardio Session" : "Gym Session";
   const completionSummary = `${completedExerciseCount} of ${draftExercises.length} ${
     draftExercises.length === 1 ? "exercise" : "exercises"
   } completed`;
@@ -726,6 +748,7 @@ export default function App() {
 
     setDraftExercises((currentExercises) =>
       currentExercises.map((item) => {
+        if (isCardio(item)) return item;
         const nextRecommendation = getRecommendationForMode(item.exercise, nextMode);
         const shouldUpdateTarget =
           !item.completed && nextRecommendation && matchesSuggestion(item);
@@ -753,13 +776,18 @@ export default function App() {
         return "Deload Session";
       }
       if (nextMode === "normal" && currentName === "Deload Session") {
-        return "Gym Session";
+        return null;
       }
       return currentName;
     });
   }
 
   function resetExerciseForm() {
+    if (addingCardio) setCardio(newCardio(cardio.activity));
+    else resetStrengthForm();
+  }
+
+  function resetStrengthForm() {
     setExercise("Bench Press");
     setCustomExercise("");
     setSets("3");
@@ -768,23 +796,14 @@ export default function App() {
   }
 
   function addExerciseToDraft() {
-    const finalExercise = exercise === "Custom Exercise" ? customExercise.trim() : exercise;
-    if (!finalExercise || newExerciseSetError) return;
-
-    const actualSets = normalizeExerciseSets({ sets, reps });
-    const parsedWeight = Math.max(0, safeNumber(weight, 0));
-
-    setDraftExercises((prev) => [
-      ...prev,
-      {
-        id: crypto.randomUUID(),
-        exercise: finalExercise,
-        ...actualSets,
-        weight: parsedWeight,
-        useForProgression: sessionMode !== "deload"
-      }
-    ]);
-
+    if (formError || (!addingCardio && !formExerciseName)) return;
+    const item = addingCardio ? normalizeCardio(cardio) : {
+      exercise: formExerciseName,
+      ...normalizeExerciseSets({ sets, reps }),
+      weight: Math.max(0, safeNumber(weight, 0)),
+      useForProgression: sessionMode !== "deload"
+    };
+    setDraftExercises((prev) => [...prev, { id: crypto.randomUUID(), ...item }]);
     resetExerciseForm();
   }
 
@@ -792,13 +811,13 @@ export default function App() {
     setDraftExercises((prev) => prev.filter((item) => item.id !== id));
   }
 
-  function updateDraftExercise(id, field, value) {
+  function updateDraftExercise(id, changes) {
     setDraftExercises((prev) =>
       prev.map((item) => {
         if (item.id !== id) return item;
-        return field === "sets"
-          ? updateExerciseSetCount(item, value)
-          : { ...item, [field]: value };
+        return "sets" in changes
+          ? updateExerciseSetCount(item, changes.sets)
+          : { ...item, ...changes };
       })
     );
   }
@@ -816,6 +835,7 @@ export default function App() {
   }
 
   function normalizeDraftExercise(item) {
+    if (isCardio(item)) return { id: item.id, ...normalizeCardio(item) };
     return {
       id: item.id,
       exercise: item.exercise.trim() || "Exercise",
@@ -833,7 +853,7 @@ export default function App() {
   function completeDraftExercise(id) {
     setDraftExercises((currentExercises) =>
       currentExercises.map((item) => {
-        if (item.id !== id || getExerciseSetError(item) || getWarmupError(item.warmup)) return item;
+        if (item.id !== id || getDraftError(item)) return item;
 
         return {
           ...item,
@@ -853,11 +873,11 @@ export default function App() {
   }
 
   function saveSession() {
-    if (draftExercises.length === 0 || hasInvalidExerciseSets) return;
+    if (cannotSaveSession) return;
 
     const newSession = {
       id: crypto.randomUUID(),
-      sessionName: sessionName.trim() || "Gym Session",
+      sessionName: sessionName?.trim() || defaultSessionName,
       date: sessionDate,
       workoutMode: sessionMode,
       createdAt: new Date().toISOString(),
@@ -866,10 +886,12 @@ export default function App() {
 
     setSessions((prev) => [newSession, ...prev]);
     setDraftExercises([]);
-    setSessionName("Gym Session");
+    setSessionName(null);
     setSessionDate(getLocalDateValue());
     setSessionMode("normal");
-    resetExerciseForm();
+    setExerciseType("strength");
+    setCardio(newCardio(cardio.activity));
+    resetStrengthForm();
   }
 
   const deleteSession = useCallback((id) => {
@@ -894,7 +916,7 @@ export default function App() {
   function addRecommendationToDraft(item) {
     preserveRecommendationsPosition(() => {
       setDraftExercises((prev) => {
-        const alreadyExists = prev.some((exercise) => exercise.exercise === item.exercise);
+        const alreadyExists = prev.some((exercise) => !isCardio(exercise) && exercise.exercise === item.exercise);
         if (alreadyExists) return prev;
 
         return [
@@ -923,13 +945,11 @@ export default function App() {
   function useAllRecommendations() {
     preserveRecommendationsPosition(() => {
       setDraftExercises((prev) => {
-        const existingNames = new Set(prev.map((x) => x.exercise));
-
         const additions = orderRecommendationsByWorkout(
           recommendations,
-          sortedSessions[0]?.exercises
+          lastStrengthWorkout(sortedSessions)
         )
-          .filter((item) => !existingNames.has(item.exercise))
+          .filter((item) => !draftExerciseNames.has(item.exercise))
           .map((item) => ({
             id: crypto.randomUUID(),
             exercise: item.exercise,
@@ -950,7 +970,7 @@ export default function App() {
         return [...prev, ...additions];
       });
 
-      setSessionName(sessionMode === "deload" ? "Deload Session" : "Recommended Session");
+      setSessionName((name) => name ?? (sessionMode === "deload" ? "Deload Session" : "Recommended Session"));
       setSessionDate(getLocalDateValue());
     });
   }
@@ -983,7 +1003,7 @@ export default function App() {
   }
 
   const exportData = useCallback(() => {
-    const blob = new Blob([JSON.stringify({ version: 4, sessions, exerciseRepRanges }, null, 2)], {
+    const blob = new Blob([JSON.stringify({ version: 5, sessions, exerciseRepRanges }, null, 2)], {
       type: "application/json"
     });
     const url = URL.createObjectURL(blob);
@@ -1052,7 +1072,10 @@ export default function App() {
         </div>
 
         <div style={styles.section} onChangeCapture={(event) => preserveInputPosition(event.target)}>
-          <h2>Log Session</h2>
+          <div style={{ ...styles.headerRow, marginBottom: 16 }}>
+            <h2 style={styles.flushHeading}>Log Session</h2>
+            <WeeklyCardio sessions={sortedSessions} styles={styles} />
+          </div>
 
           <div style={styles.modeField}>
             <label style={styles.label}>Workout Mode</label>
@@ -1096,7 +1119,7 @@ export default function App() {
               <input
                 id="session-name"
                 style={styles.input}
-                value={sessionName}
+                value={sessionName ?? defaultSessionName}
                 onChange={(e) => setSessionName(e.target.value)}
               />
             </div>
@@ -1116,97 +1139,126 @@ export default function App() {
           <div style={styles.card}>
             <h3>Add Exercise</h3>
 
-            <div style={styles.grid}>
-              <div>
-                <label style={styles.label} htmlFor="new-exercise">Exercise</label>
-                <select
-                  id="new-exercise"
-                  style={styles.input}
-                  value={exercise}
-                  onChange={(e) => setExercise(e.target.value)}
-                >
-                  {EXERCISES.map((item) => (
-                    <option key={item.name} value={item.name}>
-                      {item.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {exercise === "Custom Exercise" && (
-                <div>
-                  <label style={styles.label} htmlFor="new-exercise-name">Custom Exercise Name</label>
-                  <input
-                    id="new-exercise-name"
-                    style={styles.input}
-                    value={customExercise}
-                    onChange={(e) => setCustomExercise(e.target.value)}
-                  />
-                </div>
-              )}
-
-              <RepRangeSelect
-                exerciseName={formExerciseName}
-                value={exerciseRepRanges[formExerciseName]}
-                onChange={changeExerciseRepRange}
-                disabled={repRangeDisabled}
-                style={{ marginBlock: 0, maxWidth: "none" }}
-              />
-
-              <div>
-                <label style={styles.label} htmlFor="new-exercise-sets">Sets</label>
-                <input
-                  id="new-exercise-sets"
-                  style={isValidSetCount(sets) ? styles.input : { ...styles.input, ...styles.invalidInput }}
-                  type="number"
-                  inputMode="numeric"
-                  min="1"
-                  max={MAX_LOGGED_SETS}
-                  step="1"
-                  aria-invalid={!isValidSetCount(sets)}
-                  value={sets}
-                  onChange={(e) => setSets(e.target.value)}
-                />
-              </div>
-
-              <div>
-                <label style={styles.label} htmlFor="new-exercise-reps">Reps per Set</label>
-                <input
-                  id="new-exercise-reps"
-                  style={isValidRepCount(reps) ? styles.input : { ...styles.input, ...styles.invalidInput }}
-                  type="number"
-                  inputMode="numeric"
-                  min="0"
-                  step="1"
-                  aria-invalid={!isValidRepCount(reps)}
-                  value={reps}
-                  onChange={(e) => setReps(e.target.value)}
-                />
-              </div>
-
-              <div>
-                <label style={styles.label} htmlFor="new-exercise-weight">Weight</label>
-                <input
-                  id="new-exercise-weight"
-                  style={styles.input}
-                  type="number"
-                  inputMode="decimal"
-                  step="0.5"
-                  min="0"
-                  value={weight}
-                  onChange={(e) => setWeight(e.target.value)}
-                />
-              </div>
+            <div style={{ ...styles.segmentedControl, marginBottom: 16 }} role="group" aria-label="Exercise type">
+              <button
+                type="button"
+                aria-pressed={!addingCardio}
+                style={addingCardio ? styles.inactiveSegment : styles.activeNormalSegment}
+                onClick={() => setExerciseType("strength")}
+              >
+                Strength
+              </button>
+              <button
+                type="button"
+                aria-pressed={addingCardio}
+                style={addingCardio ? styles.activeNormalSegment : styles.inactiveSegment}
+                onClick={() => setExerciseType("cardio")}
+              >
+                Cardio
+              </button>
             </div>
 
-            {newExerciseSetError && (
-              <p style={styles.errorText} role="alert">{newExerciseSetError}</p>
+            {addingCardio ? (
+              <CardioFields
+                item={cardio}
+                onChange={setCardio}
+                latest={latestCardio}
+                formatDate={formatDate}
+                styles={styles}
+              />
+            ) : (
+              <div style={styles.grid}>
+                <div>
+                  <label style={styles.label} htmlFor="new-exercise">Exercise</label>
+                  <select
+                    id="new-exercise"
+                    style={styles.input}
+                    value={exercise}
+                    onChange={(e) => setExercise(e.target.value)}
+                  >
+                    {EXERCISES.map((item) => (
+                      <option key={item.name} value={item.name}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {exercise === "Custom Exercise" && (
+                  <div>
+                    <label style={styles.label} htmlFor="new-exercise-name">Custom Exercise Name</label>
+                    <input
+                      id="new-exercise-name"
+                      style={styles.input}
+                      value={customExercise}
+                      onChange={(e) => setCustomExercise(e.target.value)}
+                    />
+                  </div>
+                )}
+
+                <RepRangeSelect
+                  exerciseName={formExerciseName}
+                  value={exerciseRepRanges[formExerciseName]}
+                  onChange={changeExerciseRepRange}
+                  disabled={repRangeDisabled}
+                  style={{ marginBlock: 0, maxWidth: "none" }}
+                />
+
+                <div>
+                  <label style={styles.label} htmlFor="new-exercise-sets">Sets</label>
+                  <input
+                    id="new-exercise-sets"
+                    style={isValidSetCount(sets) ? styles.input : { ...styles.input, ...styles.invalidInput }}
+                    type="number"
+                    inputMode="numeric"
+                    min="1"
+                    max={MAX_LOGGED_SETS}
+                    step="1"
+                    aria-invalid={!isValidSetCount(sets)}
+                    value={sets}
+                    onChange={(e) => setSets(e.target.value)}
+                  />
+                </div>
+
+                <div>
+                  <label style={styles.label} htmlFor="new-exercise-reps">Reps per Set</label>
+                  <input
+                    id="new-exercise-reps"
+                    style={isValidRepCount(reps) ? styles.input : { ...styles.input, ...styles.invalidInput }}
+                    type="number"
+                    inputMode="numeric"
+                    min="0"
+                    step="1"
+                    aria-invalid={!isValidRepCount(reps)}
+                    value={reps}
+                    onChange={(e) => setReps(e.target.value)}
+                  />
+                </div>
+
+                <div>
+                  <label style={styles.label} htmlFor="new-exercise-weight">Weight</label>
+                  <input
+                    id="new-exercise-weight"
+                    style={styles.input}
+                    type="number"
+                    inputMode="decimal"
+                    step="0.5"
+                    min="0"
+                    value={weight}
+                    onChange={(e) => setWeight(e.target.value)}
+                  />
+                </div>
+              </div>
+            )}
+
+            {showFormError && (
+              <p style={styles.errorText} role="alert">{formError}</p>
             )}
             <div style={styles.buttonRow}>
               <button
-                style={newExerciseSetError ? { ...styles.button, ...styles.disabledButton } : styles.button}
+                style={formError ? { ...styles.button, ...styles.disabledButton } : styles.button}
                 onClick={addExerciseToDraft}
-                disabled={Boolean(newExerciseSetError)}
+                disabled={Boolean(formError)}
               >
                 Add Exercise
               </button>
@@ -1273,10 +1325,10 @@ export default function App() {
 
             <div style={styles.buttonRow}>
               <button
-                style={draftExercises.length === 0 || hasInvalidExerciseSets
+                style={cannotSaveSession
                   ? { ...styles.button, ...styles.disabledButton } : styles.button}
                 onClick={saveSession}
-                disabled={draftExercises.length === 0 || hasInvalidExerciseSets}
+                disabled={cannotSaveSession}
               >
                 Save Full Session
               </button>

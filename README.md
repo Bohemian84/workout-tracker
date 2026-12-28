@@ -2,9 +2,16 @@
 
 This app saves workout history locally when signed out and can sync history between devices with Firebase when signed in with Google.
 
+## Cardio
+
+- Choose Strength or Cardio under Add Exercise. Log both types together or save them as separate sessions. Only Save Full Session adds the minutes to history.
+- Incline Treadmill tracks minutes, mph and incline (%). Arm Bike and Peloton track minutes, RPM and resistance. Custom Cardio takes a name, minutes, mph and resistance. Speed and incline/resistance are optional.
+- Use Last Workout copies the most recent saved values for that activity into the form. Edit them before adding or in Current Session. Cardio never receives strength recommendations, warm-ups, or deload adjustments.
+- Cardio this week totals all saved sessions by workout date, Monday through Sunday. Use the arrows to browse earlier weeks. History filters and pagination do not change the total.
+
 ## Workout order
 
-- Use All Recommendations adds exercises in the order of the most recent workout in History, including a deload workout. Recommendations not present in that workout follow afterward in their existing alphabetical order.
+- Use All Recommendations adds only strength exercises, in the order of the most recent session containing strength exercises, including deloads. Recommendations not present in that workout follow afterward in their existing alphabetical order.
 - Exercises already in Current Session stay in place and are not duplicated. Drag to adjust the order as needed; saving the full session remembers that order for next time.
 - Ordering does not change recommendation targets or which workouts are used for progression.
 
@@ -37,7 +44,7 @@ This app saves workout history locally when signed out and can sync history betw
 - Working-weight or plan-setting changes never overwrite existing warm-up entries. Regenerate Warm-ups explicitly replaces the plan after confirmation; it does not change working sets. Turning warm-ups off and back on restores the same draft entries and completion checkmarks without regenerating them, including older plans with different increments. Turning warm-ups off retains the draft entries until the exercise/session is saved. If an invalid working weight or intermediate count prevents automatic generation, correct the field and use Generate Warm-ups, or toggle warm-ups off and on again.
 - Warm-ups persist with draft recovery, exercise saving/editing, Firebase history sync, and export/import. They are stored separately and never count toward normal or deload progression. Existing history remains unchanged, and older backups are still accepted.
 
-Run `npm test` to check warm-ups, per-set recording, ordering, scrolling, and recommendation math, and `npm run build` to verify the production build.
+Run `npm test` to check cardio, weekly totals, warm-ups, per-set recording, ordering, scrolling, and recommendation math, and `npm run build` to verify the production build.
 
 ## Firebase setup
 

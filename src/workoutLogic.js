@@ -1,3 +1,5 @@
+import { formatCardioSummary, isCardio } from "./cardioLogic.js";
+
 export const MIN_REPS = 8;
 export const MAX_REPS = 14;
 export const DEFAULT_REP_RANGE = "8-14";
@@ -74,6 +76,7 @@ export function matchesSuggestion(item) {
 }
 
 export function formatExerciseSummary(item) {
+  if (isCardio(item)) return formatCardioSummary(item);
   if (Array.isArray(item.setReps)) {
     const setReps = getSetReps(item);
     return `${setReps.length} ${setReps.length === 1 ? "set" : "sets"} (${setReps.join(" / ")} reps) @ ${item.weight} lb`;
@@ -100,6 +103,14 @@ export function normalizeRepRanges(value) {
       ([name, range]) => name.trim() && REP_RANGES.some((option) => option.id === range)
     )
   );
+}
+
+export function lastStrengthWorkout(sortedSessions) {
+  for (const session of sortedSessions) {
+    const lifts = session.exercises.filter((item) => !isCardio(item));
+    if (lifts.length) return lifts;
+  }
+  return [];
 }
 
 export function orderRecommendationsByWorkout(recommendations, previousExercises = []) {
@@ -219,6 +230,7 @@ export function buildDeloadRecommendation(entry, weightIncrement, repRange = DEF
 }
 
 export function isProgressionEligible(session, exercise) {
+  if (isCardio(exercise)) return false;
   if (typeof exercise.useForProgression === "boolean") {
     return exercise.useForProgression;
   }
