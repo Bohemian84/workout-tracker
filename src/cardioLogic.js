@@ -2,7 +2,7 @@ import { getLocalDateValue } from "./historyLogic.js";
 
 export const CARDIO_ACTIVITIES = [
   { id: "treadmill", name: "Incline Treadmill", speedUnit: "mph", load: "incline", loadLabel: "Incline (%)" },
-  { id: "arm-bike", name: "Arm Bike", speedUnit: "RPM", load: "resistance", loadLabel: "Resistance level" },
+  { id: "arm-bike", name: "Hand Cycle", speedUnit: "RPM", load: "resistance", loadLabel: "Resistance level" },
   { id: "peloton", name: "Peloton", speedUnit: "RPM", load: "resistance", loadLabel: "Resistance" },
   { id: "custom", name: "Custom Cardio", speedUnit: "mph", load: "resistance", loadLabel: "Resistance" }
 ];
@@ -14,6 +14,14 @@ export function isCardio(item) {
 export function getCardioActivity(id) {
   return CARDIO_ACTIVITIES.find((activity) => activity.id === id)
     ?? CARDIO_ACTIVITIES.find((activity) => activity.id === "custom");
+}
+
+// Keep the stored activity ID stable when a preset is renamed.
+export function withCurrentActivityName(item) {
+  if (!isCardio(item)) return item;
+  const { id, name } = getCardioActivity(item.activity);
+  if (id === "custom" || item.exercise === name) return item;
+  return { ...item, exercise: name };
 }
 
 export function newCardio(activity = "treadmill") {
@@ -55,7 +63,7 @@ export function normalizeCardio(item) {
   return {
     type: "cardio",
     activity: item.activity,
-    exercise: item.exercise.trim(),
+    exercise: withCurrentActivityName(item).exercise.trim(),
     minutes: Number(item.minutes),
     speed: optionalNumber(item.speed),
     [load]: optionalNumber(item[load])
@@ -88,10 +96,30 @@ export function latestCardioByActivity(sortedSessions) {
       const item = session.exercises[i];
       if (!isCardio(item)) continue;
       const key = cardioKey(item);
-      if (!latest.has(key)) latest.set(key, { item, date: session.date });
+      if (!latest.has(key)) latest.set(key, { item, date: session.date, sessionId: session.id });
     }
   }
   return latest;
+}
+
+export function getCardioRecommendations(latest, hidden) {
+  const recommendations = [];
+  for (const [activity, entry] of latest) {
+    const key = `cardio:${activity}`;
+    if (entry.sessionId && hidden[key] === entry.sessionId) continue;
+    recommendations.push({ ...entry, key });
+  }
+  return recommendations;
+}
+
+export function hasCardioActivity(exercises, item) {
+  const key = cardioKey(item);
+  return exercises.some((other) => isCardio(other) && cardioKey(other) === key);
+}
+
+export function addCardioRecommendation(exercises, item, id) {
+  if (hasCardioActivity(exercises, item)) return exercises;
+  return [...exercises, { id, ...normalizeCardio(item) }];
 }
 
 export function getCardioWeek(sessions, today, offset = 0) {

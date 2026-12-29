@@ -1,11 +1,12 @@
 import React, { memo, useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Trash2 } from "lucide-react";
 import {
   CARDIO_ACTIVITIES,
   cardioKey,
   formatCardioSummary,
   getCardioActivity,
   getCardioWeek,
+  hasCardioActivity,
   newCardio,
   normalizeCardio
 } from "./cardioLogic";
@@ -90,6 +91,45 @@ export function CardioFields({ item, onChange, latest, formatDate, styles }) {
   );
 }
 
+export function CardioRecommendations({ recommendations, draftExercises, onAdd, onHide, formatDate, styles }) {
+  return (
+    <section aria-labelledby="cardio-recommendations">
+      <h3 id="cardio-recommendations" style={{ marginBottom: 12 }}>Cardio</h3>
+      {recommendations.map(({ key, item, date, sessionId }) => {
+        const added = hasCardioActivity(draftExercises, item);
+        return (
+          <article key={key} aria-label={item.exercise} style={{ ...styles.smallCard, ...styles.headerRow }}>
+            <div style={{ lineHeight: 1.5, overflowWrap: "anywhere" }}>
+              <strong>{item.exercise}</strong>
+              <div style={cardioStyles.lastDate}>Last workout: {formatDate(date)}</div>
+              <div>Recommended: {formatCardioSummary(item)}</div>
+            </div>
+            <div style={cardioStyles.actions}>
+              <button
+                type="button"
+                style={{ ...(added ? styles.addedButton : styles.secondaryButton), minHeight: 44 }}
+                disabled={added}
+                onClick={() => onAdd(item)}
+              >
+                {added ? "Added to Current Workout" : "Use Recommendation"}
+              </button>
+              <button
+                type="button"
+                title="Delete suggestion"
+                aria-label={`Delete suggestion for ${item.exercise}`}
+                style={{ ...cardioStyles.arrow, color: "#b91c1c", flexShrink: 0 }}
+                onClick={() => onHide(key, sessionId)}
+              >
+                <Trash2 size={18} aria-hidden="true" />
+              </button>
+            </div>
+          </article>
+        );
+      })}
+    </section>
+  );
+}
+
 const weekDates = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
 
 export const WeeklyCardio = memo(function WeeklyCardio({ sessions, styles }) {
@@ -147,6 +187,8 @@ export const WeeklyCardio = memo(function WeeklyCardio({ sessions, styles }) {
 });
 
 const cardioStyles = {
+  lastDate: { fontSize: 14, color: "#555" },
+  actions: { display: "flex", gap: 8, maxWidth: "100%" },
   fields: { display: "grid", gap: 12, marginBottom: 12 },
   numbers: {
     display: "grid",

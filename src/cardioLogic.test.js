@@ -1,14 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  addCardioRecommendation,
   cardioKey,
   getCardioError,
+  getCardioRecommendations,
   getCardioWeek,
+  hasCardioActivity,
   isCardio,
   latestCardioByActivity,
   newCardio,
-  normalizeCardio
+  normalizeCardio,
+  withCurrentActivityName
 } from "./cardioLogic.js";
+import { filterHistory } from "./historyLogic.js";
 import {
   formatExerciseSummary,
   isProgressionEligible,
@@ -61,14 +66,58 @@ test("Use Last Workout finds the latest actuals for just that activity", () => {
   const edited = { ...treadmill, minutes: 25, speed: 3.6 };
   const latest = latestCardioByActivity([
     { date: "2026-10-18", exercises: [lift, armBike] },
-    { date: "2026-10-17", exercises: [treadmill, custom, edited] },
+    { id: "last-walk", date: "2026-10-17", exercises: [treadmill, custom, edited] },
     { date: "2026-10-16", exercises: [treadmill, { ...custom, exercise: "Swim" }] }
   ]);
-  assert.deepEqual(latest.get(cardioKey(treadmill)), { item: edited, date: "2026-10-17" });
+  assert.deepEqual(latest.get(cardioKey(treadmill)), { item: edited, date: "2026-10-17", sessionId: "last-walk" });
   assert.equal(latest.get(cardioKey(armBike)).item, armBike);
   assert.equal(latest.get(cardioKey({ ...custom, exercise: " row " })).item, custom);
   assert.equal(latest.has(cardioKey(peloton)), false);
   assert.equal(latest.size, 4);
+});
+
+test("Hand Cycle includes previous Arm Bike workouts without rewriting old data or custom names", () => {
+  const legacy = { ...armBike, exercise: "Arm Bike" };
+  const displayed = withCurrentActivityName(legacy);
+  assert.equal(armBike.exercise, "Hand Cycle");
+  assert.equal(displayed.exercise, "Hand Cycle");
+  assert.equal(normalizeCardio(legacy).exercise, "Hand Cycle");
+  assert.equal(legacy.exercise, "Arm Bike");
+  assert.equal(cardioKey(legacy), cardioKey(armBike));
+  assert.equal(filterHistory([{ exercises: [displayed] }], "hand cycle").length, 1);
+  assert.equal(withCurrentActivityName({ ...newCardio("custom"), exercise: "Arm Bike" }).exercise, "Arm Bike");
+  assert.equal(withCurrentActivityName({ ...lift, exercise: "Arm Bike" }).exercise, "Arm Bike");
+});
+
+test("cardio suggestions repeat the latest saved actuals once in a fresh, editable draft", () => {
+  const latestRide = { ...armBike, id: "old-id", minutes: 15, speed: null, resistance: 0 };
+  const latest = latestCardioByActivity([
+    { id: "new", date: "2026-10-18", exercises: [lift, latestRide] },
+    { id: "old", date: "2026-10-17", exercises: [armBike, treadmill] }
+  ]);
+  const suggestions = getCardioRecommendations(latest, {});
+  assert.equal(suggestions.length, 2);
+  assert.equal(suggestions[0].date, "2026-10-18");
+  const draft = addCardioRecommendation([lift], suggestions[0].item, "new-id");
+  assert.deepEqual(draft, [lift, { id: "new-id", ...normalizeCardio(latestRide) }]);
+  assert.equal(addCardioRecommendation(draft, armBike, "duplicate"), draft);
+  draft[1].minutes = 17;
+  assert.equal(latestRide.minutes, 15);
+  assert.equal(hasCardioActivity(draft, treadmill), false);
+});
+
+test("deleting a cardio suggestion does not hide a lift with the same name or prevent later suggestions", () => {
+  const row = { ...newCardio("custom"), exercise: "Row", minutes: 10 };
+  const latest = latestCardioByActivity([{ id: "ride", date: "2026-10-18", exercises: [lift, row] }]);
+  const [suggestion] = getCardioRecommendations(latest, { Row: "ride" });
+  assert.notEqual(suggestion.key, lift.exercise);
+  assert.equal(hasCardioActivity([lift], row), false);
+  assert.equal(hasCardioActivity([row], { ...row, exercise: " row " }), true);
+  const hidden = { [suggestion.key]: suggestion.sessionId };
+  assert.deepEqual(getCardioRecommendations(latest, hidden), []);
+  assert.equal(getCardioRecommendations(latest, {}).length, 1);
+  const next = latestCardioByActivity([{ id: "new-ride", date: "2026-10-20", exercises: [row] }]);
+  assert.equal(getCardioRecommendations(next, hidden).length, 1);
 });
 
 test("a later cardio-only session does not replace the last strength order or targets", () => {

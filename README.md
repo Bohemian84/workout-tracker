@@ -5,7 +5,8 @@ This app saves workout history locally when signed out and can sync history betw
 ## Cardio
 
 - Choose Strength or Cardio under Add Exercise. Log both types together or save them as separate sessions. Only Save Full Session adds the minutes to history.
-- Incline Treadmill tracks minutes, mph and incline (%). Arm Bike and Peloton track minutes, RPM and resistance. Custom Cardio takes a name, minutes, mph and resistance. Speed and incline/resistance are optional.
+- Incline Treadmill tracks minutes, mph and incline (%). Hand Cycle and Peloton track minutes, RPM and resistance. Custom Cardio takes a name, minutes, mph and resistance. Speed and incline/resistance are optional. Existing Arm Bike entries appear as Hand Cycle.
+- Recommendations shows each saved cardio activity separately. Use Recommendation adds the latest saved numbers directly to Current Session for editing. Deleting a suggestion hides it until restored or the activity is saved again. Use All Recommendations still adds only strength exercises.
 - Use Last Workout copies the most recent saved values for that activity into the form. Edit them before adding or in Current Session. Cardio never receives strength recommendations, warm-ups, or deload adjustments.
 - Cardio this week totals all saved sessions by workout date, Monday through Sunday. Use the arrows to browse earlier weeks. History filters and pagination do not change the total.
 

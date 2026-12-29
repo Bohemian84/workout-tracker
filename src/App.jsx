@@ -28,8 +28,17 @@ import { auth, db, firebaseConfigured, googleProvider } from "./firebase";
 import { preserveInputPosition, preserveScrollPosition } from "./scrollPosition";
 import WorkoutHistory from "./WorkoutHistory";
 import { getLocalDateValue } from "./historyLogic";
-import { CardioFields, WeeklyCardio } from "./Cardio";
-import { getCardioError, isCardio, latestCardioByActivity, newCardio, normalizeCardio } from "./cardioLogic";
+import { CardioFields, CardioRecommendations, WeeklyCardio } from "./Cardio";
+import {
+  addCardioRecommendation,
+  getCardioError,
+  getCardioRecommendations,
+  isCardio,
+  latestCardioByActivity,
+  newCardio,
+  normalizeCardio,
+  withCurrentActivityName
+} from "./cardioLogic";
 import WarmupSets, { WarmupSummary } from "./WarmupSets";
 import { getWarmupError, normalizeWarmup, removePotentiationSets } from "./warmupLogic";
 import {
@@ -411,7 +420,7 @@ export default function App() {
   const [weight, setWeight] = useState("135");
 
   const [draftExercises, setDraftExercises] = useState(() =>
-    (initialDraft?.exercises || []).map((item) => isCardio(item) ? item : ({
+    (initialDraft?.exercises || []).map((item) => isCardio(item) ? withCurrentActivityName(item) : ({
       ...item,
       warmup: removePotentiationSets(item.warmup),
       setReps: Array.isArray(item.setReps) ? item.setReps : getSetReps(item),
@@ -636,13 +645,21 @@ export default function App() {
   }, [sessions, hiddenRecommendations, exerciseRepRanges, user, cloudReady]);
 
   const sortedSessions = useMemo(() => {
-    return [...sessions].sort((a, b) => {
+    return sessions.map((session) => ({
+      ...session,
+      exercises: session.exercises.map(withCurrentActivityName)
+    })).sort((a, b) => {
       const dateDiff = parseLocalDate(b.date) - parseLocalDate(a.date);
       return dateDiff || getSessionTime(b) - getSessionTime(a);
     });
   }, [sessions]);
 
   const latestCardio = useMemo(() => latestCardioByActivity(sortedSessions), [sortedSessions]);
+  const cardioRecommendations = useMemo(
+    () => getCardioRecommendations(latestCardio, hiddenRecommendations),
+    [latestCardio, hiddenRecommendations]
+  );
+  const showCardioRecommendations = showRecommendations && cardioRecommendations.length > 0;
 
   const latestByExercise = useMemo(() => {
     const map = {};
@@ -694,11 +711,11 @@ export default function App() {
       .sort((a, b) => a.exercise.localeCompare(b.exercise));
   }, [hiddenRecommendations, latestByExercise, sessionMode, exerciseRepRanges]);
 
-  const hiddenRecommendationCount = useMemo(() => {
-    return Object.values(latestByExercise).filter(
+  const hasHiddenRecommendations = useMemo(() => {
+    return latestCardio.size > cardioRecommendations.length || Object.values(latestByExercise).some(
       (entry) => hiddenRecommendations[entry.exercise] === entry.sessionId
-    ).length;
-  }, [hiddenRecommendations, latestByExercise]);
+    );
+  }, [hiddenRecommendations, latestByExercise, latestCardio, cardioRecommendations]);
 
   const draftExerciseNames = useMemo(
     () => new Set(draftExercises.filter((item) => !isCardio(item)).map((item) => item.exercise)),
@@ -898,10 +915,10 @@ export default function App() {
     setSessions((prev) => prev.filter((session) => session.id !== id));
   }, []);
 
-  function hideRecommendation(item) {
+  function hideRecommendation(key, sessionId) {
     setHiddenRecommendations((prev) => ({
       ...prev,
-      [item.exercise]: item.sessionId
+      [key]: sessionId
     }));
   }
 
@@ -911,6 +928,13 @@ export default function App() {
 
   function preserveRecommendationsPosition(update) {
     preserveScrollPosition(recommendationsSectionRef.current, update);
+  }
+
+  function useCardioRecommendation(item) {
+    preserveRecommendationsPosition(() => {
+      const id = crypto.randomUUID();
+      setDraftExercises((prev) => addCardioRecommendation(prev, item, id));
+    });
   }
 
   function addRecommendationToDraft(item) {
@@ -1034,6 +1058,20 @@ export default function App() {
     };
     reader.readAsText(file);
   }, []);
+
+  const useAllButton = recommendations.length > 0 && (
+    <button
+      style={remainingRecommendationCount ? styles.button : styles.addedButton}
+      onClick={useAllRecommendations}
+      disabled={remainingRecommendationCount === 0}
+    >
+      {remainingRecommendationCount === 0
+        ? "All Recommendations Added"
+        : sessionMode === "deload"
+        ? `Use All Deload Targets (${remainingRecommendationCount})`
+        : `Use All Recommendations (${remainingRecommendationCount})`}
+    </button>
+  );
 
   return (
     <div style={styles.page}>
@@ -1340,39 +1378,46 @@ export default function App() {
           <div style={styles.headerRow}>
             <div style={styles.currentSessionHeading}>
               <h2 style={styles.flushHeading}>Recommendations</h2>
-              {sessionMode === "deload" && <span style={styles.deloadBadge}>Deload</span>}
+              {!showCardioRecommendations && sessionMode === "deload" && <span style={styles.deloadBadge}>Deload</span>}
             </div>
             <div style={styles.buttonRow}>
               <button style={styles.secondaryButton} onClick={() => setShowRecommendations((show) => !show)}>
                 {showRecommendations ? "Minimize" : "Show"}
               </button>
-              {hiddenRecommendationCount > 0 && (
+              {hasHiddenRecommendations && (
                 <button style={styles.secondaryButton} onClick={restoreHiddenRecommendations}>
                   Restore Deleted Suggestions
                 </button>
               )}
-              <button
-                style={styles.button}
-                onClick={useAllRecommendations}
-                disabled={remainingRecommendationCount === 0}
-              >
-                {recommendations.length === 0
-                  ? "No Recommendations"
-                  : remainingRecommendationCount === 0
-                  ? "All Recommendations Added"
-                  : sessionMode === "deload"
-                  ? `Use All Deload Targets (${remainingRecommendationCount})`
-                  : `Use All Recommendations (${remainingRecommendationCount})`}
-              </button>
+              {!showCardioRecommendations && useAllButton}
             </div>
           </div>
 
+          {showCardioRecommendations && (
+            <CardioRecommendations
+              recommendations={cardioRecommendations}
+              draftExercises={draftExercises}
+              onAdd={useCardioRecommendation}
+              onHide={hideRecommendation}
+              formatDate={formatDate}
+              styles={styles}
+            />
+          )}
+          {showCardioRecommendations && recommendations.length > 0 && (
+            <div style={{ ...styles.headerRow, marginTop: 20 }}>
+              <div style={styles.currentSessionHeading}>
+                <h3 style={styles.flushHeading}>Strength</h3>
+                {sessionMode === "deload" && <span style={styles.deloadBadge}>Deload</span>}
+              </div>
+              {useAllButton}
+            </div>
+          )}
           {showRecommendations && (
-            recommendations.length === 0 ? (
+            recommendations.length === 0 && !showCardioRecommendations ? (
               <p>
-                {hiddenRecommendationCount > 0
+                {hasHiddenRecommendations
                   ? "No active suggestions. Restore deleted suggestions to see hidden ones again."
-                  : "Save an exercise that is used for progression to see recommendations."}
+                  : "No saved cardio or strength recommendations yet."}
               </p>
             ) : (
               recommendations.map((item) => (
@@ -1413,7 +1458,7 @@ export default function App() {
                         ? "Use Deload Target"
                         : "Use Recommendation"}
                     </button>
-                    <button style={styles.deleteButton} onClick={() => hideRecommendation(item)}>
+                    <button style={styles.deleteButton} onClick={() => hideRecommendation(item.exercise, item.sessionId)}>
                       Delete Suggestion
                     </button>
                   </div>
